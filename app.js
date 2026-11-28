@@ -57,38 +57,62 @@ document.fonts?.ready.then(() => {
   if (first) edgePeriod = first.getBoundingClientRect().height;
 });
 
-/* ---------- зерно и царапины ---------- */
-const grain = $("#grain");
-const gctx = grain.getContext("2d");
-let grainImg = null;
-function sizeGrain() {
-  grain.width = Math.ceil(innerWidth / 2.2);
-  grain.height = Math.ceil(innerHeight / 2.2);
-  grainImg = gctx.createImageData(grain.width, grain.height);
+/* ---------- плитки: зерно эмульсии и воск карандаша ---------- */
+function tileUrl(size, paint) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const x = c.getContext("2d");
+  const img = x.createImageData(size, size);
+  paint(img.data, size);
+  x.putImageData(img, 0, 0);
+  return new Promise((res) => c.toBlob((b) => res(URL.createObjectURL(b)), "image/png"));
 }
-function drawGrain() {
-  const d = grainImg.data;
+// зерно: плитка 256 px показывается в 128 css px, то есть мельче пикселя на ретине
+const grainTiles = Promise.all([0, 1, 2].map(() => tileUrl(256, (d) => {
   for (let i = 0; i < d.length; i += 4) {
     const v = (Math.random() * 255) | 0;
     d[i] = d[i + 1] = d[i + 2] = v;
     d[i + 3] = 255;
   }
-  gctx.putImageData(grainImg, 0, 0);
-  if (!reduce && Math.random() < 0.14) {
-    const r = strip.getBoundingClientRect();
-    const k = grain.width / innerWidth;
-    const x = (r.left + 34 + Math.random() * (r.width - 68)) * k;
-    gctx.fillStyle = "rgba(255,255,255,0.9)";
-    gctx.fillRect(x | 0, 0, 1, grain.height);
+})));
+// воск: почти сплошная маска с сухими пропусками и неровной плотностью
+tileUrl(150, (d, n) => {
+  const blot = Array.from({ length: 16 }, () => [Math.random() * n, Math.random() * n, 6 + Math.random() * 16]);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const i = (y * n + x) * 4;
+      let a = 0.84 + Math.random() * 0.16;
+      for (const [bx, by, r] of blot) {
+        const dx = Math.min(Math.abs(x - bx), n - Math.abs(x - bx));
+        const dy = Math.min(Math.abs(y - by), n - Math.abs(y - by));
+        if (dx * dx + dy * dy < r * r) a -= 0.1;
+      }
+      if (Math.random() < 0.05) a *= 0.25;
+      d[i] = d[i + 1] = d[i + 2] = 0;
+      d[i + 3] = Math.max(0, Math.min(1, a)) * 255;
+    }
   }
-}
+}).then((u) => document.documentElement.style.setProperty("--wax", `url("${u}")`));
+
+const grain = $("#grain");
+const scratch = $("#scratch");
 let grainTimer = 0;
+let grainK = 0;
+let tiles = [];
+grainTiles.then((t) => {
+  tiles = t.map((u) => `url("${u}")`);
+  grainLoop();
+});
 function grainLoop() {
-  drawGrain();
+  if (!tiles.length) return;
+  grain.style.setProperty("--grain-tile", tiles[grainK++ % tiles.length]);
+  grain.style.backgroundPosition = `${(Math.random() * 128) | 0}px ${(Math.random() * 128) | 0}px`;
+  const r = strip.getBoundingClientRect();
+  const on = !reduce && Math.random() < 0.12;
+  scratch.classList.toggle("is-on", on);
+  if (on) scratch.style.setProperty("--scratch-x", `${(r.left + 40 + Math.random() * (r.width - 80)) | 0}px`);
   if (!reduce && !document.hidden) grainTimer = setTimeout(grainLoop, 1000 / 12);
 }
-sizeGrain();
-grainLoop();
 
 /* ---------- эмульсия (непроявленный кадр) ---------- */
 function makeFog(seed) {
@@ -243,13 +267,6 @@ const el = (tag, cls, text) => {
   if (text != null) n.textContent = text;
   return n;
 };
-function codeRow(left, right) {
-  const p = el("p", "code-row");
-  p.setAttribute("aria-hidden", "true");
-  p.append(el("span", null, left), el("span", null, right));
-  return p;
-}
-
 let frameNo = 0;
 const sections = [];
 const runs = [];
@@ -271,14 +288,12 @@ function makeWindow(img, focus, aspect) {
 
 async function buildReel(manifest, file) {
   songUrl = urlOf(file, manifest.song);
-  const total = manifest.sections.reduce((n, s) => n + (s.frames ? s.frames.length : 1), 0);
   for (const s of manifest.sections) {
     const sec = el("section", "shot is-pending");
     const items = [];
     if (s.kind === "run") {
       sec.classList.add("shot--run");
       sec.setAttribute("aria-label", "Фотографии");
-      sec.append(codeRow(`Кадры ${String(frameNo + 1).padStart(2, "0")}–${String(frameNo + s.frames.length).padStart(2, "0")}`, "16 мм"));
       for (const f of s.frames) {
         const img = await loadImg(urlOf(file, f.src));
         const ar = img.naturalWidth / img.naturalHeight || 1;
@@ -318,17 +333,12 @@ async function buildReel(manifest, file) {
       const w = makeWindow(img, s.focus, frameAspect(img));
       if (extra?.video) w.win.insertBefore(extra.video, w.canvas);
       sec.classList.add(s.kind === "end" ? "shot--end" : "shot--frame");
-      sec.append(codeRow(`Кадр ${String(frameNo).padStart(2, "0")} из ${String(total).padStart(2, "0")}`, s.kind === "end" ? "конец плёнки" : "16 мм"), w.frame);
+      sec.append(w.frame);
       if (s.kind === "end") {
+        // последний кадр с фото несёт первые строки, главная фраза уходит на отдельный чёрный экран
         const lines = el("div", "end__lines");
-        s.lines.forEach((t) => lines.append(el("p", null, t)));
-        const sign = el("p", "end__sign", s.sign);
-        const again = el("button", "tape-btn tape-btn--quiet end__replay");
-        again.type = "button";
-        again.append(el("span", "tape-btn__label", "Посмотреть ещё раз"));
-        again.addEventListener("click", replay);
-        sec.append(lines, sign, again);
-        sec.setAttribute("aria-label", "Последний кадр");
+        s.lines.slice(0, -1).forEach((t) => lines.append(el("p", null, t)));
+        sec.append(lines);
       } else {
         sec.append(el("p", "line", s.text));
       }
@@ -337,6 +347,19 @@ async function buildReel(manifest, file) {
     sec._items = items;
     sections.push(sec);
     reel.append(sec);
+    if (s.kind === "end") {
+      const fin = el("section", "shot shot--final is-pending");
+      fin.setAttribute("aria-label", "Последний кадр");
+      const again = el("button", "end__replay");
+      again.type = "button";
+      again.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      again.append(el("span", null, "посмотреть ещё раз"));
+      again.addEventListener("click", replay);
+      fin.append(el("p", "final__line", s.lines.at(-1)), el("p", "end__sign", s.sign), again);
+      fin._items = [];
+      sections.push(fin);
+      reel.append(fin);
+    }
   }
   const hint = el("div", "hint");
   hint.innerHTML = '<svg viewBox="0 0 20 26" aria-hidden="true"><path d="M10 24V3M3.5 9.5 10 3l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -349,9 +372,8 @@ function layoutRuns() {
   for (const { sec, items } of runs) {
     const cs = getComputedStyle(sec);
     const availW = sec.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    const head = sec.querySelector(".code-row");
     const gap = parseFloat(cs.rowGap) || 12;
-    const availH = sec.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - head.offsetHeight - gap * items.length - 8;
+    const availH = sec.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - gap * (items.length - 1) - 8;
     const want = items.map((it) => (it.ar >= 1.25 ? availW : availW * (items.length > 2 ? 0.6 : 0.7)));
     const sumH = items.reduce((h, it, i) => h + want[i] / it.ar, 0);
     const k = Math.min(1, availH / sumH);
@@ -496,6 +518,7 @@ async function setLive(sec) {
   sec.classList.remove("is-live");
   void sec.offsetWidth;
   sec.classList.add("is-live");
+  updateSpill();
   if (!sec.dataset.developed) {
     sec.dataset.developed = "1";
     for (const [i, it] of sec._items.entries()) {
@@ -507,11 +530,25 @@ async function setLive(sec) {
   if (live === sec) startMotion(sec);
 }
 function reveal(sec) {
-  if (sec.classList.contains("shot--end")) {
-    const parts = [...sec.querySelectorAll(".end__lines p"), sec.querySelector(".end__sign"), sec.querySelector(".end__replay")];
-    parts.forEach((p, i) => { p.style.transitionDelay = reduce ? "0ms" : `${i * 1100}ms`; });
-  }
+  // на финальных экранах строки появляются по одной
+  const parts = [...sec.querySelectorAll(".end__lines p, .final__line, .end__sign, .end__replay")];
+  const step = sec.classList.contains("shot--final") ? [0, 1600, 2600] : parts.map((_, i) => i * 1100);
+  parts.forEach((p, i) => { p.style.transitionDelay = reduce ? "0ms" : `${step[i] ?? i * 1100}ms`; });
   sec.classList.remove("is-pending");
+}
+
+/* засветка живого кадра переливается на правую перфорацию на высоте кадра */
+function updateSpill() {
+  const win = live?.querySelector(".window");
+  if (!win) {
+    strip.style.setProperty("--spill-on", "0");
+    return;
+  }
+  const s = strip.getBoundingClientRect();
+  const r = win.getBoundingClientRect();
+  strip.style.setProperty("--spill-top", `${(r.top - s.top).toFixed(0)}px`);
+  strip.style.setProperty("--spill-h", `${r.height.toFixed(0)}px`);
+  strip.style.setProperty("--spill-on", "1");
 }
 
 /* ---------- показ ---------- */
@@ -563,6 +600,7 @@ reel.addEventListener("scroll", () => {
     strip.style.setProperty("--perf-shift", (y % 34).toFixed(1));
     if (edgePeriod) strip.style.setProperty("--edge-shift", (y % edgePeriod).toFixed(1));
     if (y > 40) sections[0]?.querySelector(".hint")?.classList.add("is-gone");
+    updateSpill();
   });
 }, { passive: true });
 
@@ -640,7 +678,6 @@ let resizeTimer = 0;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    sizeGrain();
     if (!gate.hidden) paintFog(gateFog);
     if (!reel.hidden) {
       layoutRuns();
