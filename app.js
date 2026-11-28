@@ -425,13 +425,14 @@ function develop(item) {
     tmp.height = H;
     const tctx = tmp.getContext("2d");
     const fog = fogs[(Math.random() * fogs.length) | 0];
-    const dur = 1500;
+    // проявка должна читаться: 2 с, плавный разгон и торможение, пятна идут по всему кадру равномерно
+    const dur = 2000;
     const start = performance.now();
     const tick = () => {
       const t = Math.min(1, (performance.now() - start) / dur);
-      const e = 1 - Math.pow(1 - t, 3);
+      const e = t * t * (3 - 2 * t);
       for (let i = 0; i < field.length; i++) {
-        const a = Math.max(0, Math.min(1, (e * 1.3 - field[i]) * 5));
+        const a = Math.max(0, Math.min(1, (e * 1.2 - field[i]) * 4));
         md.data[i * 4] = md.data[i * 4 + 1] = md.data[i * 4 + 2] = 255;
         md.data[i * 4 + 3] = a * 255;
       }
