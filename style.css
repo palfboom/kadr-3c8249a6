@@ -392,7 +392,7 @@ button, input { font: inherit; color: inherit; }
 .hint.is-gone { opacity: 0; }
 
 /* ---------- конец ---------- */
-.shot--end { justify-content: flex-start; padding-top: max(62px, calc(env(safe-area-inset-top) + 54px)); }
+.shot--end { justify-content: flex-start; padding-top: max(84px, calc(env(safe-area-inset-top) + 76px)); }
 .shot--end .window { width: 100%; max-height: 40svh; }
 .end__lines { margin: 8px 0 0; display: flex; flex-direction: column; gap: 10px; }
 .end__lines p {
@@ -405,11 +405,12 @@ button, input { font: inherit; color: inherit; }
 .shot--final {
   justify-content: center;
   gap: 0;
+  padding-right: calc(var(--gutter) + 16px);
   padding-bottom: max(56px, calc(env(safe-area-inset-bottom) + 48px));
 }
 .final__line {
   margin: 0;
-  font: 700 clamp(50px, 14.6vw, 68px)/0.98 var(--grease-font);
+  font: 700 clamp(46px, 13.4vw, 64px)/0.98 var(--grease-font);
   color: var(--chalk);
   text-wrap: balance;
 }
