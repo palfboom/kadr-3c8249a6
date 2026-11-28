@@ -375,6 +375,55 @@ button, input { font: inherit; color: inherit; }
 .shot--run .frame:nth-of-type(even) { align-self: flex-end; }
 .shot--run .numeral { font-size: 34px; top: -16px; }
 
+/* записка-кассета и сердечки красным восковым карандашом */
+.cassette, .heart {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+  transform: rotate(var(--rot, 0deg));
+  transition:
+    opacity 600ms cubic-bezier(0.16, 1, 0.3, 1) 500ms,
+    transform 900ms cubic-bezier(0.34, 1.56, 0.64, 1) 500ms;
+}
+.cassette {
+  width: clamp(118px, 34vw, 140px);
+  aspect-ratio: 120 / 76;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.55));
+}
+.cassette svg { display: block; width: 100%; height: 100%; }
+.cassette__label {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 9%;
+  height: 32%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 clamp(19px, 5.4vw, 23px)/1 var(--grease-font);
+  color: var(--ink);
+  white-space: nowrap;
+  -webkit-mask-image: var(--wax);
+  mask-image: var(--wax);
+  -webkit-mask-size: 150px 150px;
+  mask-size: 150px 150px;
+}
+.heart svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  -webkit-mask-image: var(--wax);
+  mask-image: var(--wax);
+  -webkit-mask-size: 90px 90px;
+  mask-size: 90px 90px;
+}
+.is-pending .cassette, .is-pending .heart {
+  opacity: 0;
+  transform: rotate(var(--rot, 0deg)) translateY(-10px) scale(0.92);
+}
+
 .hint {
   position: absolute;
   left: 0;
@@ -530,4 +579,5 @@ button, input { font: inherit; color: inherit; }
   .is-live .leak { animation: none; opacity: 0.7; }
   .line, .end__lines p, .final__line, .end__sign, .end__replay, .window canvas { transition: none; }
   .tape.is-wrong { animation: none; }
+  .cassette, .heart { transition: none; }
 }

@@ -323,10 +323,6 @@ async function buildReel(manifest, file) {
         v.style.objectPosition = s.focus;
         v.setAttribute("aria-hidden", "true");
         extra = { video: v };
-      } else if (m.type === "burst") {
-        const frames = await Promise.all(m.src.map((n) => loadImg(urlOf(file, n))));
-        img = await loadImg(frames[0].src);
-        extra = { burst: frames.map((f) => f.src) };
       } else {
         img = await loadImg(urlOf(file, m.src));
       }
@@ -345,6 +341,13 @@ async function buildReel(manifest, file) {
       items.push({ canvas: w.canvas, img, focus: s.focus, win: w.win, ...extra });
     }
     sec._items = items;
+    sec._decor = (s.decor ?? []).map((d) => {
+      const node = d.t === "cassette" ? makeCassette(d.text) : makeHeart(d.fill);
+      if (d.t === "heart") node.style.width = node.style.height = `${d.size}px`;
+      node.style.setProperty("--rot", `${d.rot ?? 0}deg`);
+      sec.append(node);
+      return { node, ...d };
+    });
     sections.push(sec);
     reel.append(sec);
     if (s.kind === "end") {
@@ -367,13 +370,88 @@ async function buildReel(manifest, file) {
   sections[0].append(hint);
 }
 
+/* ---------- записки-кассеты и сердечки ---------- */
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  return n;
+}
+function makeCassette(text) {
+  const box = el("div", "cassette");
+  box.setAttribute("aria-hidden", "true");
+  const s = svgEl("svg", { viewBox: "0 0 120 76" });
+  s.append(
+    svgEl("rect", { x: 1, y: 1, width: 118, height: 74, rx: 6, fill: "#25292c", stroke: "#6e7377", "stroke-width": 1.4 }),
+    svgEl("rect", { x: 8, y: 7, width: 104, height: 31, rx: 2, fill: "#e7e2d6" }),
+    svgEl("rect", { x: 8, y: 31, width: 104, height: 3, fill: "#c8b089" }),
+    svgEl("rect", { x: 33, y: 44, width: 54, height: 20, rx: 10, fill: "#101214", stroke: "#6e7377", "stroke-width": 1 }),
+    svgEl("path", { d: "M26 75 L33 66 H87 L94 75", fill: "none", stroke: "#6e7377", "stroke-width": 1.2 }),
+  );
+  for (const cx of [45, 75]) {
+    s.append(svgEl("circle", { cx, cy: 54, r: 7.2, fill: "#e7e2d6" }), svgEl("circle", { cx, cy: 54, r: 3, fill: "#101214" }));
+    for (const a of [0, 60, 120]) {
+      const r = (a * Math.PI) / 180;
+      s.append(svgEl("line", { x1: cx + Math.cos(r) * 3.4, y1: 54 + Math.sin(r) * 3.4, x2: cx + Math.cos(r) * 6.4, y2: 54 + Math.sin(r) * 6.4, stroke: "#101214", "stroke-width": 1.2 }));
+    }
+  }
+  for (const [cx, cy] of [[6, 6], [114, 6], [6, 70], [114, 70]]) s.append(svgEl("circle", { cx, cy, r: 1.6, fill: "#6e7377" }));
+  box.append(s, el("span", "cassette__label", text));
+  return box;
+}
+function makeHeart(filled) {
+  const box = el("div", "heart");
+  box.setAttribute("aria-hidden", "true");
+  const s = svgEl("svg", { viewBox: "0 0 24 24" });
+  // от руки: чуть кривое, контур не замкнут идеально
+  s.append(svgEl("path", {
+    d: "M12.2 20.6c-6-4.4-9.7-8.3-9.4-12.4.2-3 2.6-5 5.2-4.7 2.1.2 3.4 1.7 4.1 3.4.8-1.9 2.3-3.5 4.6-3.6 2.8-.1 4.9 2.2 4.6 5.1-.4 4.2-4 8.1-9.3 12.3",
+    fill: filled ? "#d64b3c" : "none",
+    stroke: "#d64b3c",
+    "stroke-width": 2.3,
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+  }));
+  box.append(s);
+  return box;
+}
+/* украшения ставятся у своего кадра: сбоку, сверху или на угол, и не вылезают за поля плёнки */
+function placeDecor() {
+  for (const sec of sections) {
+    if (!sec._decor?.length) continue;
+    const S = sec.getBoundingClientRect();
+    const cs = getComputedStyle(sec);
+    const minX = parseFloat(cs.paddingLeft) - 10;
+    const maxX = sec.clientWidth - parseFloat(cs.paddingRight) + 10;
+    const frames = [...sec.querySelectorAll(".frame")];
+    for (const d of sec._decor) {
+      const a = frames[d.anchor]?.getBoundingClientRect();
+      if (!a) continue;
+      const w = d.node.offsetWidth;
+      const h = d.node.offsetHeight;
+      const L = a.left - S.left;
+      const T = a.top - S.top;
+      let x;
+      let y;
+      if (d.side === "left") { x = L - w * 0.72; y = T + a.height * (d.fy ?? 0.5) - h / 2; }
+      else if (d.side === "right") { x = L + a.width - w * 0.28; y = T + a.height * (d.fy ?? 0.5) - h / 2; }
+      else if (d.side === "top") { x = L + a.width * (d.fx ?? 0.5) - w / 2; y = T - h - 12; }
+      else { x = L - w * 0.35; y = T + a.height - h * 0.6; }
+      x = Math.max(minX, Math.min(maxX - w, x));
+      y = Math.max(58, y);
+      d.node.style.left = `${x.toFixed(0)}px`;
+      d.node.style.top = `${y.toFixed(0)}px`;
+    }
+  }
+}
+
 /* раскладка серий без подписи: широкие кадры во всю ширину, вертикальные уже; всё в один экран */
 function layoutRuns() {
   for (const { sec, items } of runs) {
     const cs = getComputedStyle(sec);
     const availW = sec.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const gap = parseFloat(cs.rowGap) || 12;
-    const availH = sec.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - gap * (items.length - 1) - 8;
+    const availH = reel.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - gap * (items.length - 1) - 8;
     const want = items.map((it) => (it.ar >= 1.25 ? availW : availW * (items.length > 2 ? 0.6 : 0.7)));
     const sumH = items.reduce((h, it, i) => h + want[i] / it.ar, 0);
     const k = Math.min(1, availH / sumH);
@@ -485,9 +563,7 @@ function develop(item) {
 
 /* ---------- живой кадр ---------- */
 let live = null;
-let burstTimer = 0;
 function stopMotion(sec) {
-  clearInterval(burstTimer);
   for (const it of sec._items) it.video?.pause();
 }
 function startMotion(sec) {
@@ -496,15 +572,6 @@ function startMotion(sec) {
       it.img.style.visibility = "hidden";
       const p = it.video.play();
       if (p) p.catch(() => { it.img.style.visibility = ""; });
-    }
-    if (it.burst && !reduce) {
-      const seq = [0, 1, 2, 3, 2, 1];
-      let k = 0;
-      clearInterval(burstTimer);
-      burstTimer = setInterval(() => {
-        k = (k + 1) % seq.length;
-        it.img.src = it.burst[seq[k]];
-      }, 1000 / 6);
     }
   }
 }
@@ -559,6 +626,7 @@ function showReel(manifest) {
   soundBtn.hidden = false;
   fillEdge([manifest.sections.at(-1).sign, "для мамы", "29.11.2026"]);
   layoutRuns();
+  placeDecor();
   for (const s of sections) for (const it of s._items) paintFog(it.canvas, (Math.random() * 3) | 0);
   observer = new IntersectionObserver(
     (entries) => {
@@ -681,6 +749,7 @@ addEventListener("resize", () => {
     if (!gate.hidden) paintFog(gateFog);
     if (!reel.hidden) {
       layoutRuns();
+      placeDecor();
       for (const s of sections) if (!s.dataset.developed) for (const it of s._items) paintFog(it.canvas);
     }
   }, 150);
