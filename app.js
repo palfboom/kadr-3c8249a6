@@ -18,20 +18,31 @@ const soundLabel = $("#sound-label");
 const edgeRun = $("#edge-run");
 
 /* ---------- загрузка шифра заранее ---------- */
-const keyFileP = fetch("k.json", { cache: "no-store" }).then((r) => {
-  if (!r.ok) throw new Error("k.json " + r.status);
-  return r.json();
-});
-let bundleP = null;
-const getBundle = () =>
-  (bundleP ??= fetch("b.bin").then((r) => {
-    if (!r.ok) throw new Error("b.bin " + r.status);
-    return r.arrayBuffer();
+// ключи всегда свежие; имя шифра в них содержит хеш, поэтому старый шифр из кэша к новым ключам не попадёт
+let keyFileP = null;
+const getKeyFile = () =>
+  (keyFileP ??= fetch("k.json", { cache: "no-store" }).then((r) => {
+    if (!r.ok) throw new Error("k.json " + r.status);
+    return r.json();
   }).catch((e) => {
-    bundleP = null;
+    keyFileP = null;
     throw e;
   }));
+const fetchBundle = (cache) =>
+  getKeyFile()
+    .then((k) => fetch(k.bundle, { cache }))
+    .then((r) => {
+      if (!r.ok) throw new Error("bundle " + r.status);
+      return r.arrayBuffer();
+    });
+let bundleP = null;
+const getBundle = () => (bundleP ??= fetchBundle("default").catch((e) => {
+  bundleP = null;
+  throw e;
+}));
 setTimeout(() => getBundle().catch(() => {}), 700);
+
+const NO_NET = "Плёнка не загрузилась: нет связи. Нажмите «Проявить» ещё раз.";
 
 /* ---------- кромка плёнки ---------- */
 let edgePeriod = 0;
@@ -217,25 +228,38 @@ form.addEventListener("submit", async (e) => {
   }
   unlockAudio();
   setBusy(true);
-  let rawKey = null;
+  let keyFile;
   try {
-    rawKey = await unwrapContentKey(answer, await keyFileP);
+    keyFile = await getKeyFile();
   } catch {
-    setBusy(false, "Плёнка не загрузилась: нет связи. Нажмите «Проявить» ещё раз.");
+    setBusy(false, NO_NET);
     return;
   }
+  const rawKey = await unwrapContentKey(answer, keyFile);
   if (!rawKey) {
     setBusy(false);
     wrong("Не проявилось. Нужно имя одного из ваших детей.");
     return;
   }
   msg.textContent = "Проявляю плёнку…";
+  let buf;
+  try {
+    buf = await getBundle();
+  } catch {
+    setBusy(false, NO_NET);
+    return;
+  }
   let opened;
   try {
-    opened = await openBundle(rawKey, await getBundle());
+    opened = await openBundle(rawKey, buf);
   } catch {
-    setBusy(false, "Плёнка не загрузилась: нет связи. Нажмите «Проявить» ещё раз.");
-    return;
+    // шифр не сошёлся с ключом: один раз перекачиваем мимо кэша
+    try {
+      opened = await openBundle(rawKey, await fetchBundle("reload"));
+    } catch {
+      setBusy(false, "Плёнка не открылась. Закройте страницу и откройте ссылку заново.");
+      return;
+    }
   }
   input.blur();
   gate.querySelector(".frame").classList.add("is-live");
